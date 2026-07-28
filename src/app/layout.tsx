@@ -15,8 +15,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Stripe Dashboard",
-  description: "A front end for your Stripe account",
+  title: "Club Membership Dashboard",
+  description:
+    "Membership status, failed payments, and at-risk accounts at a glance",
 };
 
 export default function RootLayout({

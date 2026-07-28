@@ -39,15 +39,25 @@ export function StatCard({
   label,
   value,
   hint,
+  tone,
 }: {
   label: string;
   value: string;
   hint?: string;
+  tone?: "warning" | "danger";
 }) {
+  const valueColor =
+    tone === "danger"
+      ? "text-rose-600"
+      : tone === "warning"
+        ? "text-amber-600"
+        : "text-slate-900";
   return (
     <Card className="p-5">
       <p className="text-sm font-medium text-slate-500">{label}</p>
-      <p className="mt-2 text-2xl font-semibold tracking-tight text-slate-900">
+      <p
+        className={`mt-2 text-2xl font-semibold tracking-tight ${valueColor}`}
+      >
         {value}
       </p>
       {hint ? <p className="mt-1 text-xs text-slate-400">{hint}</p> : null}
@@ -61,11 +71,14 @@ const STATUS_STYLES: Record<string, string> = {
   paid: "bg-emerald-50 text-emerald-700",
   trialing: "bg-sky-50 text-sky-700",
   processing: "bg-amber-50 text-amber-700",
+  pending: "bg-amber-50 text-amber-700",
   past_due: "bg-amber-50 text-amber-700",
   incomplete: "bg-amber-50 text-amber-700",
+  failed: "bg-rose-50 text-rose-700",
   unpaid: "bg-rose-50 text-rose-700",
   canceled: "bg-slate-100 text-slate-500",
   incomplete_expired: "bg-slate-100 text-slate-500",
+  none: "bg-slate-100 text-slate-500",
 };
 
 export function StatusBadge({ status }: { status: string }) {
@@ -77,6 +90,37 @@ export function StatusBadge({ status }: { status: string }) {
       className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${style}`}
     >
       {status.replaceAll("_", " ")}
+    </span>
+  );
+}
+
+export function StandingBadge({
+  standing,
+  failedPayments,
+}: {
+  standing: "good" | "attention" | "at_risk";
+  failedPayments: number;
+}) {
+  if (standing === "good") {
+    return (
+      <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700">
+        <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+        Good standing
+      </span>
+    );
+  }
+  if (standing === "attention") {
+    return (
+      <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700">
+        <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />1 failed
+        payment
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-50 px-2 py-0.5 text-xs font-semibold text-rose-700">
+      <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
+      At risk — {failedPayments} failed payments
     </span>
   );
 }

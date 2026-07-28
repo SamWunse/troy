@@ -1,91 +1,40 @@
 import type Stripe from "stripe";
 import {
-  demoCustomers,
+  demoMembers,
   demoOverview,
   demoPayments,
-  demoProductList,
-  demoSubscriptions,
+  demoPlans,
 } from "./demo-data";
 import { isDemoMode, stripe } from "./stripe";
-import type {
-  Customer,
-  DailyVolume,
-  Overview,
-  Payment,
-  Product,
-  Subscription,
-} from "./types";
+import type { DailyVolume, Member, Overview, Payment, Plan } from "./types";
+import { byStandingSeverity, standingForFailures } from "./types";
 
 const DAY_SECONDS = 86_400;
+/** How far back to look when counting failed payments per member. */
+const HISTORY_DAYS = 90;
+const MAX_CHARGES = 500;
 
-function customerEmail(
-  customer: string | Stripe.Customer | Stripe.DeletedCustomer | null,
-): string | null {
-  if (!customer || typeof customer === "string" || customer.deleted) {
-    return null;
-  }
-  return customer.email;
-}
-
-function toPayment(pi: Stripe.PaymentIntent): Payment {
+function toPayment(charge: Stripe.Charge): Payment {
   return {
-    id: pi.id,
-    amount: pi.amount,
-    currency: pi.currency,
-    status: pi.status,
-    description: pi.description,
-    customerEmail: pi.receipt_email ?? customerEmail(pi.customer),
-    created: pi.created,
+    id: charge.id,
+    amount: charge.amount,
+    currency: charge.currency,
+    status: charge.status,
+    description: charge.description,
+    customerEmail: charge.billing_details?.email ?? charge.receipt_email,
+    failureMessage: charge.failure_message,
+    created: charge.created,
   };
 }
 
-export async function getPayments(limit = 25): Promise<Payment[]> {
+export async function getPayments(limit = 50): Promise<Payment[]> {
   if (isDemoMode) return demoPayments(limit);
-  const res = await stripe!.paymentIntents.list({
-    limit,
-    expand: ["data.customer"],
-  });
+  const res = await stripe!.charges.list({ limit });
   return res.data.map(toPayment);
 }
 
-export async function getCustomers(limit = 25): Promise<Customer[]> {
-  if (isDemoMode) return demoCustomers();
-  const res = await stripe!.customers.list({ limit });
-  return res.data.map((c) => ({
-    id: c.id,
-    name: c.name ?? null,
-    email: c.email,
-    created: c.created,
-    currency: c.currency ?? null,
-    delinquent: c.delinquent ?? false,
-  }));
-}
-
-export async function getSubscriptions(limit = 25): Promise<Subscription[]> {
-  if (isDemoMode) return demoSubscriptions();
-  const res = await stripe!.subscriptions.list({
-    limit,
-    status: "all",
-    expand: ["data.customer"],
-  });
-  return res.data.map((sub) => {
-    const item = sub.items.data[0];
-    const price = item?.price;
-    return {
-      id: sub.id,
-      status: sub.status,
-      customerEmail: customerEmail(sub.customer),
-      priceAmount: price?.unit_amount ?? null,
-      currency: sub.currency,
-      interval: price?.recurring?.interval ?? null,
-      currentPeriodEnd: item?.current_period_end ?? null,
-      created: sub.created,
-    };
-  });
-}
-
-export async function getProducts(limit = 25): Promise<Product[]> {
-  if (isDemoMode) return demoProductList();
+export async function getPlans(limit = 25): Promise<Plan[]> {
+  if (isDemoMode) return demoPlans();
   const res = await stripe!.products.list({
     limit,
     expand: ["data.default_price"],
@@ -108,31 +57,111 @@ export async function getProducts(limit = 25): Promise<Product[]> {
   });
 }
 
-export async function getOverview(): Promise<Overview> {
-  if (isDemoMode) return demoOverview();
-
-  const since = Math.floor(Date.now() / 1000) - 30 * DAY_SECONDS;
-  const [balance, recent] = await Promise.all([
-    stripe!.balance.retrieve(),
-    getPayments(8),
-  ]);
-
-  // Aggregate succeeded charges by day for the volume chart. Pagination is
-  // capped so very large accounts still render quickly.
-  const byDay = new Map<string, number>();
-  let paymentCount = 0;
-  let fetched = 0;
+async function recentCharges(): Promise<Stripe.Charge[]> {
+  const since = Math.floor(Date.now() / 1000) - HISTORY_DAYS * DAY_SECONDS;
+  const charges: Stripe.Charge[] = [];
   for await (const charge of stripe!.charges.list({
     created: { gte: since },
     limit: 100,
   })) {
-    if (++fetched > 1000) break;
+    charges.push(charge);
+    if (charges.length >= MAX_CHARGES) break;
+  }
+  return charges;
+}
+
+/**
+ * Builds the member roster from Stripe: customers joined with their
+ * subscription (plan, status) and recent charge history (failed payment
+ * count, last payment).
+ */
+export async function getMembers(): Promise<Member[]> {
+  if (isDemoMode) return demoMembers();
+
+  const [customers, subscriptions, products, charges] = await Promise.all([
+    stripe!.customers.list({ limit: 100 }),
+    stripe!.subscriptions.list({ status: "all", limit: 100 }),
+    stripe!.products.list({ limit: 100 }),
+    recentCharges(),
+  ]);
+
+  const productNames = new Map(products.data.map((p) => [p.id, p.name]));
+
+  const subByCustomer = new Map<string, Stripe.Subscription>();
+  for (const sub of subscriptions.data) {
+    const customerId =
+      typeof sub.customer === "string" ? sub.customer : sub.customer.id;
+    const existing = subByCustomer.get(customerId);
+    // Prefer the most billable subscription per customer.
+    if (!existing || (existing.status === "canceled" && sub.status !== "canceled")) {
+      subByCustomer.set(customerId, sub);
+    }
+  }
+
+  const chargesByCustomer = new Map<string, Stripe.Charge[]>();
+  for (const charge of charges) {
+    const customerId =
+      typeof charge.customer === "string"
+        ? charge.customer
+        : charge.customer?.id;
+    if (!customerId) continue;
+    const list = chargesByCustomer.get(customerId) ?? [];
+    list.push(charge);
+    chargesByCustomer.set(customerId, list);
+  }
+
+  const members = customers.data.map((customer): Member => {
+    const sub = subByCustomer.get(customer.id);
+    const price = sub?.items.data[0]?.price;
+    const productId =
+      typeof price?.product === "string" ? price.product : price?.product?.id;
+    const history = chargesByCustomer.get(customer.id) ?? [];
+    const failedPayments = history.filter((c) => c.status === "failed").length;
+    const last = history.reduce<Stripe.Charge | null>(
+      (a, b) => (!a || b.created > a.created ? b : a),
+      null,
+    );
+
+    return {
+      id: customer.id,
+      name: customer.name ?? null,
+      email: customer.email,
+      plan: (productId && productNames.get(productId)) || price?.nickname || null,
+      priceAmount: price?.unit_amount ?? null,
+      currency: price?.currency ?? customer.currency ?? "usd",
+      interval: price?.recurring?.interval ?? null,
+      membershipStatus: sub?.status ?? "none",
+      memberSince: customer.created,
+      failedPayments,
+      lastPayment: last
+        ? {
+            amount: last.amount,
+            status: last.status,
+            created: last.created,
+            failureMessage: last.failure_message,
+          }
+        : null,
+      standing: standingForFailures(failedPayments),
+    };
+  });
+
+  return members.sort(byStandingSeverity);
+}
+
+export async function getOverview(): Promise<Overview> {
+  if (isDemoMode) return demoOverview();
+
+  const [members, charges] = await Promise.all([getMembers(), recentCharges()]);
+
+  const cutoff = Math.floor(Date.now() / 1000) - 30 * DAY_SECONDS;
+  const recent = charges.filter((c) => c.created >= cutoff);
+
+  const byDay = new Map<string, number>();
+  for (const charge of recent) {
     if (charge.status !== "succeeded") continue;
-    paymentCount += 1;
     const date = new Date(charge.created * 1000).toISOString().slice(0, 10);
     byDay.set(date, (byDay.get(date) ?? 0) + charge.amount);
   }
-
   const volume: DailyVolume[] = Array.from({ length: 30 }, (_, i) => {
     const date = new Date(Date.now() - (29 - i) * DAY_SECONDS * 1000)
       .toISOString()
@@ -140,22 +169,19 @@ export async function getOverview(): Promise<Overview> {
     return { date, amount: byDay.get(date) ?? 0 };
   });
 
-  const primaryCurrency =
-    balance.available[0]?.currency ?? balance.pending[0]?.currency ?? "usd";
-  const sum = (funds: Stripe.Balance.Available[]) =>
-    funds
-      .filter((f) => f.currency === primaryCurrency)
-      .reduce((total, f) => total + f.amount, 0);
+  const currency = recent[0]?.currency ?? "usd";
 
   return {
-    balance: {
-      available: sum(balance.available),
-      pending: sum(balance.pending),
-      currency: primaryCurrency,
-    },
+    activeMembers: members.filter(
+      (m) => m.membershipStatus !== "canceled" && m.membershipStatus !== "none",
+    ).length,
+    newMembers30d: members.filter((m) => m.memberSince >= cutoff).length,
+    failedPayments30d: recent.filter((c) => c.status === "failed").length,
+    atRiskMembers: members.filter((m) => m.standing === "at_risk").length,
+    collected30d: volume.reduce((sum, day) => sum + day.amount, 0),
+    currency,
     volume,
-    grossVolume30d: volume.reduce((total, day) => total + day.amount, 0),
-    paymentCount30d: paymentCount,
-    recentPayments: recent,
+    needsAttention: members.filter((m) => m.standing !== "good"),
+    recentPayments: recent.slice(0, 8).map(toPayment),
   };
 }

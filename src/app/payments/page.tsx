@@ -6,13 +6,18 @@ import { formatCurrency, formatDate } from "@/lib/format";
 export const dynamic = "force-dynamic";
 
 export default async function PaymentsPage() {
-  const payments = await getPayments(50);
+  const payments = await getPayments(60);
+  const failedCount = payments.filter((p) => p.status === "failed").length;
 
   return (
     <>
       <PageHeader
         title="Payments"
-        description="Your most recent payments and their status."
+        description={
+          failedCount > 0
+            ? `Recent payments, including ${failedCount} failed payment${failedCount === 1 ? "" : "s"} with the reason each one failed.`
+            : "Recent payments across all members."
+        }
       />
       <Card>
         {payments.length === 0 ? (
@@ -22,10 +27,24 @@ export default async function PaymentsPage() {
           />
         ) : (
           <Table
-            headers={["Amount", "Status", "Customer", "Description", "ID", "Date"]}
+            headers={[
+              "Amount",
+              "Status",
+              "Member",
+              "Description",
+              "Failure reason",
+              "Date",
+            ]}
           >
             {payments.map((payment) => (
-              <tr key={payment.id} className="hover:bg-slate-50">
+              <tr
+                key={payment.id}
+                className={
+                  payment.status === "failed"
+                    ? "bg-rose-50/40 hover:bg-rose-50"
+                    : "hover:bg-slate-50"
+                }
+              >
                 <Cell className="font-medium text-slate-900">
                   {formatCurrency(payment.amount, payment.currency)}
                 </Cell>
@@ -36,8 +55,8 @@ export default async function PaymentsPage() {
                 <Cell className="max-w-xs truncate">
                   {payment.description ?? "—"}
                 </Cell>
-                <Cell className="font-mono text-xs text-slate-400">
-                  {payment.id}
+                <Cell className="max-w-xs truncate text-rose-600">
+                  {payment.failureMessage ?? "—"}
                 </Cell>
                 <Cell>{formatDate(payment.created)}</Cell>
               </tr>
