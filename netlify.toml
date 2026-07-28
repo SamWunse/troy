@@ -1,0 +1,13 @@
+# Netlify configuration for the Cedar Ridge Club dashboard (Next.js App Router).
+# The @netlify/plugin-nextjs runtime handles server rendering and server
+# actions as Netlify Functions; no extra setup is needed.
+
+[build]
+  command = "npm run build"
+  publish = ".next"
+
+[build.environment]
+  NODE_VERSION = "22"
+
+[[plugins]]
+  package = "@netlify/plugin-nextjs"
