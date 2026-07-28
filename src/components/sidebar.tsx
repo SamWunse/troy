@@ -100,7 +100,13 @@ export function Sidebar({ mode }: { mode: "demo" | "test" | "live" }) {
         })}
       </nav>
 
-      <div className="px-2 py-4 sm:px-5">
+      <div className="flex flex-col gap-3 px-2 py-4 sm:px-5">
+        <Link
+          href="/join"
+          className="hidden text-xs font-medium text-indigo-600 hover:text-indigo-700 sm:block"
+        >
+          Member sign-up page &rarr;
+        </Link>
         <span
           className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${
             mode === "live"
